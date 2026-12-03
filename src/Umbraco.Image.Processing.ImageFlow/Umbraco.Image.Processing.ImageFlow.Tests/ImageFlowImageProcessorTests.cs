@@ -292,6 +292,63 @@ public class ImageFlowImageProcessorTests
         Assert.True(destination.Length > 0);
     }
 
+    [Theory]
+    [InlineData("garbage")]
+    [InlineData("cmyk")]
+    public async Task ProcessAsync_BrokenColorProfile_DecodesAsSrgb(string profile)
+    {
+        using MemoryStream source = RedJpegWithIccProfile(profile == "cmyk" ? CmykIccProfile() : GarbageIccProfile());
+        var destination = new MemoryStream();
+        var processor = new ImageFlowImageProcessor();
+
+        await processor.ProcessAsync(source, destination, Command(width: 4, height: 4));
+
+        using SKBitmap result = Decode(destination);
+        SKColor pixel = result.GetPixel(2, 2);
+        Assert.InRange(pixel.Red, 230, 255);
+        Assert.InRange(pixel.Green, 0, 25);
+        Assert.InRange(pixel.Blue, 0, 25);
+    }
+
+    /// <summary>
+    /// A solid red 8x8 JPEG with an APP2 ICC_PROFILE segment right after SOI. Real-world photos carry
+    /// such profiles truncated or mismatched (a CMYK profile on RGB data); browsers ignore them.
+    /// </summary>
+    private static MemoryStream RedJpegWithIccProfile(byte[] profile)
+    {
+        using var bitmap = new SKBitmap(8, 8, SKColorType.Rgba8888, SKAlphaType.Unpremul);
+        bitmap.Erase(Red);
+        using SKImage image = SKImage.FromBitmap(bitmap);
+        using SKData data = image.Encode(SKEncodedImageFormat.Jpeg, 100);
+        byte[] jpeg = data.ToArray();
+
+        byte[] marker = [.. "ICC_PROFILE"u8, 0, 1, 1];
+        int length = 2 + marker.Length + profile.Length;
+        var stream = new MemoryStream();
+        stream.Write(jpeg, 0, 2);
+        stream.Write([0xFF, 0xE2, (byte)(length >> 8), (byte)length]);
+        stream.Write(marker);
+        stream.Write(profile);
+        stream.Write(jpeg, 2, jpeg.Length - 2);
+        stream.Position = 0;
+        return stream;
+    }
+
+    private static byte[] GarbageIccProfile() => Enumerable.Range(0, 200).Select(i => (byte)(i * 37)).ToArray();
+
+    /// <summary>A structurally plausible ICC header declaring a CMYK data color space, with no tags.</summary>
+    private static byte[] CmykIccProfile()
+    {
+        var profile = new byte[132];
+        profile[3] = 132;
+        profile[8] = 4;
+        "mntr"u8.CopyTo(profile.AsSpan(12));
+        "CMYK"u8.CopyTo(profile.AsSpan(16));
+        "XYZ "u8.CopyTo(profile.AsSpan(20));
+        "acsp"u8.CopyTo(profile.AsSpan(36));
+        return profile;
+    }
+
     [Fact]
     public void Name_IsImageFlow()
     {

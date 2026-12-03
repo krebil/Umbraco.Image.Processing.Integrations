@@ -42,7 +42,10 @@ public sealed class ImageFlowImageProcessor : IImageProcessor
         }
 
         using var job = new ImageJob();
-        BuildNode node = job.Decode(sourceBytes);
+        // A broken or mismatched embedded ICC profile is treated as sRGB, as browsers do, instead of failing the request.
+        BuildNode node = job.Decode(
+            MemorySource.Borrow(sourceBytes, MemoryLifetimePromise.MemoryValidUntilAfterJobDisposed),
+            new DecodeCommands { IgnoreColorProfileErrors = true });
 
         if (command.Crop is { } crop)
         {
